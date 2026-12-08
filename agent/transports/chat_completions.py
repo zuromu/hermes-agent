@@ -4,6 +4,7 @@ Messages/tools are already OpenAI-shaped, so convert_* are near-identity; the
 provider-specific work lives in build_kwargs (max_tokens, reasoning, extra_body).
 """
 
+import base64
 import hashlib
 import json
 import re
@@ -242,9 +243,10 @@ def _has_replayable_thought_signature(extra_content: Any) -> bool:
     """Whether OpenRouter's Gemini sidecar contains a usable thought signature.
 
     Gemini accepts the signature either directly or under its ``google``
-    namespace.  Replaying an empty or non-string value makes a multimodal
-    request fail with ``Corrupted thought signature``; omit that sidecar while
-    leaving the stored history untouched.
+    namespace.  Replaying an empty, non-string or corrupted value makes a
+    multimodal request fail with ``Corrupted thought signature`` or an HTTP 400
+    ``Base64 decoding failed``; omit that sidecar while leaving the stored
+    history untouched.
     """
     if not isinstance(extra_content, dict):
         return False
@@ -252,7 +254,16 @@ def _has_replayable_thought_signature(extra_content: Any) -> bool:
     google = extra_content.get("google")
     if candidate is None and isinstance(google, dict):
         candidate = google.get("thought_signature")
-    return isinstance(candidate, str) and bool(candidate.strip())
+    if not isinstance(candidate, str):
+        return False
+    candidate = candidate.strip()
+    if not candidate or not candidate.isascii() or len(candidate) % 4:
+        return False
+    try:
+        base64.b64decode(candidate, validate=True)
+    except ValueError:
+        return False
+    return True
 
 
 def _attr_or_model_extra(obj: Any, name: str) -> Any:

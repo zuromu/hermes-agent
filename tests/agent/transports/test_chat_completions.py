@@ -991,3 +991,26 @@ class TestPromptCacheKeyCapability:
             request_overrides={"prompt_cache_key": "   "},
         )
         assert "prompt_cache_key" not in kwargs
+
+
+class TestReplayableThoughtSignature:
+    @pytest.mark.parametrize(
+        ("extra_content", "expected"),
+        [
+            ({"google": {"thought_signature": "U0lH"}}, True),
+            ({"thought_signature": "U0lH"}, True),
+            ({"google": {"thought_signature": "VFNJRy10cnVuY2F0ZWQ..."}}, False),
+            ({"google": {"thought_signature": "U0l!"}}, False),
+            ({"google": {"thought_signature": "abc"}}, False),
+            ({"google": {"thought_signature": "éééé"}}, False),
+            ({"google": {"thought_signature": ""}}, False),
+            ({"google": {"thought_signature": "   "}}, False),
+            ({}, False),
+            (None, False),
+        ],
+    )
+    def test_requires_strict_base64(self, extra_content, expected):
+        """A corrupted signature is not replayed: Gemini rejects it with HTTP 400."""
+        from agent.transports.chat_completions import _has_replayable_thought_signature
+
+        assert _has_replayable_thought_signature(extra_content) is expected

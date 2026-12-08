@@ -236,13 +236,29 @@ def _extract_multimodal_parts(content: Any) -> list[dict[str, Any]]:
     return [{"text": text}] if text else []
 
 
+def _is_replayable_thought_signature(sig: Any) -> bool:
+    """True for a strict-base64 Gemini thoughtSignature.
+
+    A persisted signature can be truncated or corrupted; replaying it makes
+    Gemini reject the whole request with HTTP 400 (``Base64 decoding failed``),
+    so malformed values are dropped instead.
+    """
+    if not isinstance(sig, str) or not sig or not sig.isascii() or len(sig) % 4:
+        return False
+    try:
+        base64.b64decode(sig, validate=True)
+    except ValueError:
+        return False
+    return True
+
+
 def _tool_call_extra_signature(tool_call: dict[str, Any]) -> Optional[str]:
     """Replayed Gemini thoughtSignature from ``extra_content`` (``google.thought_signature`` or flat)."""
     extra = tool_call.get("extra_content") or {}
     sig = (extra.get("google") or extra.get("thought_signature")) if isinstance(extra, dict) else None
     if isinstance(sig, dict):
         sig = sig.get("thought_signature") or sig.get("thoughtSignature")
-    return sig if isinstance(sig, str) and sig else None
+    return sig if _is_replayable_thought_signature(sig) else None
 
 
 def _tool_call_id(tool_call: dict[str, Any]) -> str:

@@ -1097,3 +1097,22 @@ def test_stream_finish_in_a_later_event_than_the_call_still_maps_the_reason(raw,
     last = translate_stream_event({"candidates": [{"content": {"parts": []}, "finishReason": raw}]},
                                   model="gemini-2.5-flash", tool_call_indices=slots)
     assert last[-1].choices[0].finish_reason == mapped
+
+
+@pytest.mark.parametrize(
+    ("signature", "expected"),
+    [
+        ("U0lH", "U0lH"),
+        ("VFNJRy10cnVuY2F0ZWQ...", None),
+        ("U0l!", None),
+        ("abc", None),
+        ("éééé", None),
+        ("", None),
+    ],
+)
+def test_tool_call_extra_signature_requires_strict_base64(signature, expected):
+    """A truncated/non-base64 persisted signature must not be replayed to Gemini (HTTP 400)."""
+    from plugins.model_providers.google.native_adapter import _tool_call_extra_signature
+
+    tool_call = {"extra_content": {"google": {"thought_signature": signature}}}
+    assert _tool_call_extra_signature(tool_call) == expected

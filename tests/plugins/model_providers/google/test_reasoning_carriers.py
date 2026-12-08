@@ -36,7 +36,7 @@ def _stored(response):
 
 def test_gemini_native_text_turn_signature_is_captured_and_replayed_on_the_last_part():
     resp = {"candidates": [{"content": {"parts": [{"text": "thinking", "thought": True},
-                                                  {"text": "391", "thoughtSignature": "SIG_TEXT"}]},
+                                                  {"text": "391", "thoughtSignature": "U0lHX1RFWFQ="}]},
                             "finishReason": "STOP"}]}
     stored = _stored(translate_gemini_response(resp, "gemini-3.6-flash"))
     # Streams deliver the signature on a trailing empty-text part.
@@ -49,4 +49,4 @@ def test_gemini_native_text_turn_signature_is_captured_and_replayed_on_the_last_
     for msgs in (history, resumed):
         wire = shape_wire_carriers(msgs, model="gemini-3.6-flash", base_url="https://generativelanguage.googleapis.com/v1beta")
         contents, _ = _build_gemini_contents(wire, is_gemini3=True)
-        assert contents[1]["parts"][-1] == {"text": "391", "thoughtSignature": "SIG_TEXT"}
+        assert contents[1]["parts"][-1] == {"text": "391", "thoughtSignature": "U0lHX1RFWFQ="}
