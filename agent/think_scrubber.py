@@ -42,6 +42,9 @@ class StreamingThinkScrubber:
     _CLOSE_TAGS: tuple[str, ...] = THINK_CLOSE_TAGS
     _ALL_TAGS: tuple[str, ...] = _OPEN_TAGS + _CLOSE_TAGS
     _MAX_TAG_LEN: int = max(len(tag) for tag in _ALL_TAGS)
+    # Opening tags may carry attributes (``<reasoning lang="en">``); the literal
+    # _OPEN_TAGS cannot match those, so openers are found with this regex.
+    _OPEN_TAG_RE = re.compile(rf"<({'|'.join(re.escape(name) for name in THINK_TAG_NAMES)})\b[^<>\n]*>", re.IGNORECASE)
     # Orphan close tag plus trailing whitespace (matches _strip_think_blocks case 3).
     _ORPHAN_CLOSE_RE = re.compile(
         "(?:" + "|".join(re.escape(t) for t in _CLOSE_TAGS) + r")[ \t\n\r]*", re.IGNORECASE
@@ -106,15 +109,17 @@ class StreamingThinkScrubber:
 
             # No resolvable tag: hold back any partial-tag prefix at the tail
             # so a tag split across deltas isn't missed, then emit the rest.
-            self._emit(out, self._hold_partial(buf, self._ALL_TAGS))
+            self._emit(out, self._hold_partial(buf, self._ALL_TAGS, open_tags=True))
             break
 
         self.last_hidden = "".join(hidden)
         return "".join(out)
 
-    def _hold_partial(self, buf: str, tags: tuple[str, ...]) -> str:
+    def _hold_partial(self, buf: str, tags: tuple[str, ...], *, open_tags: bool = False) -> str:
         """Move a trailing partial-tag prefix of *buf* into ``_buf``; return the remainder."""
         held = self._max_partial_suffix(buf, tags)
+        if open_tags:
+            held = max(held, self._max_partial_open_tag(buf))
         self._buf = buf[-held:] if held else ""
         return buf[:-held] if held else buf
 
@@ -139,27 +144,21 @@ class StreamingThinkScrubber:
         return min(hits) if hits else (-1, 0)
 
     def _find_earliest_closed_pair(self, buf: str):
-        """(start_idx, end_idx) of the earliest ``<tag>...</tag>`` pair (non-greedy, case-insensitive), else None."""
+        """(start_idx, end_idx) of the earliest ``<tag ...>...</tag>`` pair (non-greedy, case-insensitive), else None."""
         buf_lower = buf.lower()
-        pairs = []
-        for open_tag, close_tag in zip(self._OPEN_TAGS, self._CLOSE_TAGS):
-            open_idx = buf_lower.find(open_tag)
-            close_idx = buf_lower.find(close_tag, open_idx + len(open_tag)) if open_idx != -1 else -1
+        for match in self._OPEN_TAG_RE.finditer(buf):
+            close_tag = f"</{match.group(1).lower()}>"
+            close_idx = buf_lower.find(close_tag, match.end())
             if close_idx != -1:
-                pairs.append((open_idx, close_idx + len(close_tag)))
-        return min(pairs) if pairs else None
+                return (match.start(), close_idx + len(close_tag))
+        return None
 
     def _find_open_at_boundary(self, buf: str, already_emitted: list[str]) -> tuple[int, int]:
         """Return the earliest block-boundary open-tag (idx, len), or (-1, 0)."""
-        buf_lower = buf.lower()
-        hits = []
-        for tag in self._OPEN_TAGS:
-            idx = buf_lower.find(tag)
-            while idx != -1 and not self._is_block_boundary(buf, idx, already_emitted):
-                idx = buf_lower.find(tag, idx + 1)
-            if idx != -1:
-                hits.append((idx, len(tag)))
-        return min(hits) if hits else (-1, 0)
+        for match in self._OPEN_TAG_RE.finditer(buf):
+            if self._is_block_boundary(buf, match.start(), already_emitted):
+                return (match.start(), match.end() - match.start())
+        return (-1, 0)
 
     def _is_block_boundary(self, buf: str, idx: int, already_emitted: list[str]) -> bool:
         """True iff *idx* is a block boundary: position 0 after a newline-terminated (or no) prior emission,
@@ -180,6 +179,26 @@ class StreamingThinkScrubber:
             suffix = buf_lower[-i:]
             if any(len(tag) > i and tag.startswith(suffix) for tag in tags):
                 return i
+        return 0
+
+    @classmethod
+    def _max_partial_open_tag(cls, buf: str) -> int:
+        """Longest buf-suffix that is an incomplete attributed opening tag (``<reasoning lang=``).
+
+        A literal prefix is not enough once openers may carry attributes: ``<reasoning lang=``
+        is no prefix of ``<reasoning>`` but is a prefix of a real ``<reasoning ...>`` tag.
+        """
+        lt = buf.rfind("<")
+        if lt == -1:
+            return 0
+        tail = buf[lt:]
+        if ">" in tail:
+            return 0
+        body = tail[1:].lower()
+        for name in THINK_TAG_NAMES:
+            name = name.lower()
+            if name.startswith(body) or body.startswith(name):
+                return len(tail)
         return 0
 
     @classmethod

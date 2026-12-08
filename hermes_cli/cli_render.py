@@ -48,8 +48,9 @@ def _strip_reasoning_tags(text: str) -> str:
     from cli import _REASONING_TAGS, _TOOL_CALL_TAGS
     cleaned = text
     for tag in _REASONING_TAGS:
-        cleaned = re.sub(rf"<{tag}>.*?</{tag}>\s*", "", cleaned, flags=re.DOTALL | re.IGNORECASE)
-        cleaned = re.sub(rf"<{tag}>.*$", "", cleaned, flags=re.DOTALL | re.IGNORECASE)
+        # Opening tags may carry attributes (``<reasoning lang="en">``).
+        cleaned = re.sub(rf"<{tag}\b[^<>\n]*>.*?</{tag}>\s*", "", cleaned, flags=re.DOTALL | re.IGNORECASE)
+        cleaned = re.sub(rf"<{tag}\b[^<>\n]*>.*$", "", cleaned, flags=re.DOTALL | re.IGNORECASE)
         cleaned = re.sub(rf"</{tag}>\s*", "", cleaned, flags=re.IGNORECASE)
     for tc_tag in _TOOL_CALL_TAGS:
         cleaned = re.sub(

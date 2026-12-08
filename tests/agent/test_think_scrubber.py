@@ -218,3 +218,36 @@ class TestNamespacedReasoningTags:
 
         out = strip_think_blocks(None, "a <mm:think>hidden</mm:think> b. Report.</mm:think>Fixed.\n<mm:think>open")
         assert out == "a  b. Report.Fixed."
+
+
+class TestAttributedReasoningTags:
+    """Opening tags may carry attributes (``<reasoning lang="en">``); every surface must hide the block."""
+
+    def test_closed_pair_with_attributes_scrubbed_in_stream(self) -> None:
+        s = StreamingThinkScrubber()
+        assert _drive(s, ['<reasoning lang="en">hidden</reasoning>Visible']) == "Visible"
+
+    def test_attributed_open_split_across_deltas(self) -> None:
+        s = StreamingThinkScrubber()
+        deltas = ["<reason", 'ing lang="en">hid', "den</reasoning>", "Visible"]
+        assert _drive(s, deltas) == "Visible"
+
+    def test_unterminated_attributed_open_at_boundary_discarded(self) -> None:
+        s = StreamingThinkScrubber()
+        assert _drive(s, ['<reasoning lang="en">hidden']) == ""
+
+    def test_prose_mentioning_attributed_tag_survives(self) -> None:
+        s = StreamingThinkScrubber()
+        text = 'Use <reasoning lang="en"> for reasoning'
+        assert _drive(s, [text]) == text
+
+    def test_final_response_strip_keeps_answer_after_attributed_block(self) -> None:
+        from agent.agent_runtime_helpers import strip_think_blocks
+
+        out = strip_think_blocks(None, '<reasoning lang="en">hidden</reasoning>\nVisible answer.')
+        assert out.strip() == "Visible answer."
+
+    def test_cli_replay_strip_keeps_answer_after_attributed_block(self) -> None:
+        from cli import _strip_reasoning_tags
+
+        assert _strip_reasoning_tags('<reasoning lang="en">hidden</reasoning>\nVisible answer.').strip() == "Visible answer."
