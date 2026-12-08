@@ -37,7 +37,7 @@ def register_skill(
     listed by ``skills_list`` and in the system prompt's ``<available_skills>`` while the plugin
     is enabled. Not copied into ``~/.hermes/skills/``. Raises ``ValueError`` (``':'``/invalid
     chars) or ``FileNotFoundError``."""
-    from agent.skill_utils import _NAMESPACE_RE
+    from agent.skill_utils import _NAMESPACE_RE, parse_frontmatter
     from hermes_cli.plugins_manifest import _portable_slug
     if ":" in name:
         raise ValueError(f"Skill name '{name}' must not contain ':' (the namespace is derived from the "
@@ -50,6 +50,19 @@ def register_skill(
     path = Path(path)
     if not path.exists():
         raise FileNotFoundError(f"SKILL.md not found at {path}")
+    if not description or frontmatter is None:
+        # A plugin may register only the path: the SKILL.md frontmatter carries the routing
+        # description and the activation gates (platforms, requires_toolsets, ...), so read it
+        # instead of leaving both empty. An unreadable file stays a no-op like before.
+        try:
+            text = path.read_text(encoding="utf-8-sig", errors="replace")
+        except OSError:
+            text = ""
+        parsed, _ = parse_frontmatter(text)
+        if not description:
+            description = str(parsed.get("description") or "")
+        if frontmatter is None:
+            frontmatter = parsed
     namespace = _portable_slug(self.manifest.name) if self.manifest.portable else self.manifest.name
     qualified = f"{namespace}:{name}"
     existing = self._manager._plugin_skills.get(qualified)

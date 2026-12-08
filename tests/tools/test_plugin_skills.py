@@ -107,6 +107,24 @@ class TestPluginContextRegisterSkill:
         ctx.register_skill("my-skill", skill_md, "A test skill")
         assert ctx._manager.find_plugin_skill("testplugin:my-skill") == skill_md
 
+    def test_reads_description_and_frontmatter_from_skill_md_when_omitted(self, ctx, tmp_path):
+        """Registering only the path must still carry the file's routing description and gates."""
+        skill_md = tmp_path / "skills" / "gated" / "SKILL.md"
+        skill_md.parent.mkdir(parents=True)
+        skill_md.write_text(
+            "---\nname: gated\ndescription: Only for release checks\n"
+            "platforms: [linux]\nrequires_toolsets: [terminal]\n---\nBody.\n",
+            encoding="utf-8",
+        )
+
+        ctx.register_skill("gated", skill_md)
+
+        row = next(m for m in ctx._manager.list_plugin_skill_metadata()
+                   if m["name"] == "testplugin:gated")
+        assert row["description"] == "Only for release checks"
+        assert row["frontmatter"]["platforms"] == ["linux"]
+        assert row["frontmatter"]["requires_toolsets"] == ["terminal"]
+
     def test_rejects_colon_in_name(self, ctx, tmp_path):
         md = tmp_path / "SKILL.md"
         md.write_text("test")
