@@ -6,7 +6,17 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from cron import jobs as job_store
-from hermes_cli.cron import _print_active_jobs_summary
+from hermes_cli.cron import _next_run_row, _print_active_jobs_summary
+
+# An hour before the frozen clock: past the 15m overdue grace on its own.
+_STALE_STAMP = "2026-10-31T03:00:00+00:00"
+
+
+def _stale_job(**overrides):
+    job = {"id": "job-1", "name": "long run", "next_run_at": _STALE_STAMP,
+           "enabled": True, "state": "scheduled"}
+    job.update(overrides)
+    return job
 
 
 @pytest.fixture(autouse=True)
@@ -52,3 +62,36 @@ def test_status_earliest_persisted_instant(later, earlier, capsys):
 def test_status_missing_invalid_and_equivalent_instants(jobs, expected, capsys):
     _print_active_jobs_summary(jobs)
     assert capsys.readouterr().out == expected
+
+
+def test_a_live_run_is_shown_as_running_not_overdue():
+    row = _next_run_row(_stale_job(live_execution={"id": "exec-1", "status": "running"}))
+    assert row[0] == "Running"
+    assert "Overdue" not in row[1]
+
+
+def test_a_stale_job_without_a_live_run_still_reads_overdue():
+    assert _next_run_row(_stale_job())[0] == "Overdue"
+
+
+def test_status_summary_does_not_call_a_live_run_overdue(capsys):
+    _print_active_jobs_summary([_stale_job(live_execution={"id": "exec-1", "status": "running"})])
+    out = capsys.readouterr().out
+    assert "OVERDUE" not in out
+    assert "1 active job(s)" in out
+
+
+def test_status_count_excludes_a_live_run(monkeypatch, capsys):
+    import hermes_cli.cron as cron_cli
+
+    monkeypatch.setattr(cron_cli, "_probe_then_list_jobs",
+                        lambda include_disabled: ({}, [_stale_job(live_execution={"id": "exec-1"})]))
+    monkeypatch.setattr(cron_cli, "_active_cron_provider_name", lambda: "builtin")
+    monkeypatch.setattr(cron_cli, "_print_ticker_health", lambda *args, **kwargs: None)
+    monkeypatch.setattr("hermes_cli.gateway.find_gateway_pids", lambda: [123])
+    monkeypatch.setattr("hermes_cli.profiles.get_active_profile_name", lambda: "default")
+    monkeypatch.setattr("gateway.host_topology.host_gateway_serving", lambda active: None)
+
+    cron_cli.cron_status()
+
+    assert "0 due run(s) not fired" in capsys.readouterr().out

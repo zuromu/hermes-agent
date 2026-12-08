@@ -133,11 +133,16 @@ def _next_run_overdue_seconds(next_run_at: Any) -> Optional[float]:
 
 
 def _next_run_row(job: dict[str, Any]) -> tuple[str, str]:
-    """``("Next run" | "Overdue", value)`` for one job.
+    """``("Next run" | "Overdue" | "Running", value)`` for one job.
 
     A stamp parked past `cron doctor`'s grace on a job that is supposed to fire is the only
     user-visible trace of a dead scheduler; never present it as an upcoming run (#114309).
+    A job with a live execution is running, not missing its fire, so its stale stamp is not
+    an outage signal either.
     """
+    live = job.get("live_execution") or {}
+    if live:
+        return ("Running", str(live.get("id") or "?"))
     stamp = job.get("next_run_at", "?")
     overdue_s = _next_run_overdue_seconds(stamp)
     if (overdue_s is None or overdue_s <= _OVERDUE_GRACE_SECONDS
@@ -553,7 +558,9 @@ def cron_status():
     if active_jobs is None:
         print(color("  Jobs could not be read from the unwritable store.", Colors.RED))
     elif store_report is not None:
-        overdue = sum(1 for j in active_jobs if (_next_run_overdue_seconds(j.get("next_run_at")) or 0) > 0)
+        overdue = sum(1 for j in active_jobs
+                      if not j.get("live_execution")
+                      and (_next_run_overdue_seconds(j.get("next_run_at")) or 0) > 0)
         print(color(f"  {overdue} due run(s) not fired", Colors.RED))
     if store_report is not None:
         print()
@@ -660,7 +667,8 @@ def _print_active_jobs_summary(jobs) -> None:
     # `_parse_aware` hands back one shared ZoneInfo, and Python compares same-tzinfo datetimes
     # by wall clock (wrong across a DST fold) — normalise to UTC before ordering.
     next_runs = [(parsed.astimezone(UTC), j["next_run_at"]) for j in jobs
-                 if (parsed := _parse_aware(j.get("next_run_at"))) is not None]
+                 if not j.get("live_execution")
+                 and (parsed := _parse_aware(j.get("next_run_at"))) is not None]
     print(f"  {len(jobs)} active job(s)")
     if next_runs:
         earliest = min(next_runs, key=lambda run: run[0])[1]
