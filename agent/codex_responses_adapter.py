@@ -185,6 +185,16 @@ def _leaked_tool_call_text(text: str) -> bool:
 _HARMONY_CONTROL_TOKEN_RE = re.compile(r"<\|(start|end|channel|message|constrain|return|call)\|>")
 _FULLWIDTH_PIPE = "\uff5c"
 
+# Web-search citation markers from the Responses API: private-use glyphs (U+E200 start, U+E202 ID delimiter,
+# U+E201 end) around opaque IDs such as ``turn0search1``. They are unreadable in a plain terminal, so strip
+# the whole marker (with the space before it) plus any stray delimiter before the text leaves the adapter.
+_CITATION_MARKER_RE = re.compile(r"[ \t]*\ue200[^\ue201]*\ue201|[\ue200-\ue202]")
+
+
+def _strip_citation_markers(text: str) -> str:
+    """Drop web-search citation markers (private-use U+E200..U+E202) from final text."""
+    return _CITATION_MARKER_RE.sub("", text).strip() if text else text
+
 _TEXT_PART_TYPES = {"text", "input_text", "output_text"}
 _IMAGE_PART_TYPES = {"image_url", "input_image"}
 _VIDEO_PART_TYPES = {"video", "video_url", "input_video"}
@@ -1405,6 +1415,7 @@ def _normalize_codex_response(
     if not final_text and (scan.saw_final_answer_phase or not scan.saw_commentary_phase):
         out_text = getattr(response, "output_text", "")
         final_text = out_text.strip() if isinstance(out_text, str) else final_text
+    final_text = _strip_citation_markers(final_text)
     # Tool-call leak recovery: gpt-5.x sometimes emits the intended ``function_call`` as plain Harmony text
     # (``to=functions.foo {json}``) or Codex-CLI shell JSON (``{"cmd": ...}``). Treat as incomplete so the
     # continuation re-elicits a real call; clear the garbage.

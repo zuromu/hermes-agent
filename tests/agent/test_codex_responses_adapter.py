@@ -971,6 +971,19 @@ def test_normalize_codex_response_keeps_legitimate_cmd_json_answer(text):
     assert assistant_message.codex_message_items
 
 
+@pytest.mark.parametrize(("text", "expected"), [
+    ("Price is 89 EUR \ue200cite\ue202turn0search1\ue201 today.", "Price is 89 EUR today."),
+    ("Two sources \ue200cite\ue202turn0search1\ue201 and \ue200cite\ue202turn0view2\ue201.", "Two sources and."),
+    ("Stray delimiters \ue200\ue202\ue201 stay out.", "Stray delimiters stay out."),
+])
+def test_normalize_codex_response_strips_private_use_citation_markers(text, expected):
+    """#168151: web-search citation markers (private-use U+E200..U+E202) must not reach any surface."""
+    assistant_message, finish_reason = _normalize_codex_response(_final_text_response(text), issuer_kind="codex_backend")
+
+    assert finish_reason == "stop"
+    assert assistant_message.content == expected
+
+
 def test_normalize_codex_response_failed_includes_code_in_error():
     """Regression: response_status == 'failed' should surface the error
     code, not just the message. Used to leak a bare 'Slow down' string
