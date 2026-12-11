@@ -240,14 +240,35 @@ def _home_relative(p: Path) -> Path:
 ESSENTIAL_SKILLS: frozenset = frozenset({"hermes-agent"})
 
 
+# Local surfaces (CLI, TUI, desktop) bind HERMES_SESSION_SOURCE instead of
+# HERMES_SESSION_PLATFORM; `hermes skills` files their list under the "cli" key.
+_LOCAL_SKILL_PLATFORM_SOURCES = frozenset({"", "cli", "tui", "desktop", "oneshot"})
+
+
+def resolve_skill_platform(platform: str | None = None) -> str | None:
+    """Platform key for ``skills.platform_disabled`` lookups, or None when unknown.
+
+    Explicit *platform* wins, then ``HERMES_PLATFORM``, then the session's
+    ``HERMES_SESSION_PLATFORM``. CLI/TUI/desktop sessions bind only
+    ``HERMES_SESSION_SOURCE``, so their local sources resolve to the "cli" bucket
+    the skills config UI writes (#168090).
+    """
+    from gateway.session_context import get_session_env
+    resolved = platform or os.getenv("HERMES_PLATFORM") or get_session_env("HERMES_SESSION_PLATFORM")
+    if not resolved:
+        source = (get_session_env("HERMES_SESSION_SOURCE") or "").strip().lower()
+        if source in _LOCAL_SKILL_PLATFORM_SOURCES:
+            resolved = "cli"
+    return resolved or None
+
+
 def get_disabled_skill_names(platform: str | None = None) -> set[str]:
     """Disabled skill names from config.yaml: global list ∪ platform list
-    (*platform* defaults to ``HERMES_PLATFORM`` / ``HERMES_SESSION_PLATFORM``)."""
+    (*platform* defaults to :func:`resolve_skill_platform`)."""
     skills_cfg = _skills_cfg()
     if skills_cfg is None:
         return set()
-    from gateway.session_context import get_session_env
-    resolved_platform = platform or os.getenv("HERMES_PLATFORM") or get_session_env("HERMES_SESSION_PLATFORM")
+    resolved_platform = resolve_skill_platform(platform)
     disabled = _normalize_string_set(skills_cfg.get("disabled"))
     platform_disabled = (skills_cfg.get("platform_disabled") or {}).get(resolved_platform) if resolved_platform else None
     if platform_disabled is not None:

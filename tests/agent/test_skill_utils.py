@@ -282,6 +282,50 @@ class TestDisabledSkillsJsonArrayString:
         assert get_disabled_skill_names() == {"skill-a", "skill-b"}
 
 
+class TestLocalSurfaceSkillPlatform:
+    """#168090: CLI/TUI/desktop bind HERMES_SESSION_SOURCE, not HERMES_SESSION_PLATFORM,
+    so the ``cli`` bucket written by ``hermes skills`` must still apply on those surfaces."""
+
+    @pytest.fixture
+    def home(self, tmp_path, monkeypatch):
+        home = tmp_path / ".hermes"
+        home.mkdir()
+        (home / "config.yaml").write_text(
+            "skills:\n"
+            "  platform_disabled:\n"
+            "    cli:\n"
+            "      - demo-skill\n"
+            "    telegram:\n"
+            "      - tg-skill\n",
+            encoding="utf-8",
+        )
+        monkeypatch.setenv("HERMES_HOME", str(home))
+        monkeypatch.delenv("HERMES_PLATFORM", raising=False)
+        monkeypatch.delenv("HERMES_SESSION_PLATFORM", raising=False)
+        monkeypatch.delenv("HERMES_SESSION_SOURCE", raising=False)
+        return home
+
+    @pytest.mark.parametrize("source", ["cli", "tui", "desktop", "oneshot", ""])
+    def test_local_sources_use_cli_bucket(self, home, monkeypatch, source):
+        monkeypatch.setenv("HERMES_SESSION_SOURCE", source)
+        assert get_disabled_skill_names() == {"demo-skill"}
+
+    def test_no_source_still_uses_cli_bucket(self, home):
+        assert get_disabled_skill_names() == {"demo-skill"}
+
+    def test_gateway_platform_wins_over_source(self, home, monkeypatch):
+        monkeypatch.setenv("HERMES_SESSION_SOURCE", "cli")
+        monkeypatch.setenv("HERMES_SESSION_PLATFORM", "telegram")
+        assert get_disabled_skill_names() == {"tg-skill"}
+
+    def test_explicit_platform_wins_over_source(self, home, monkeypatch):
+        monkeypatch.setenv("HERMES_SESSION_SOURCE", "cli")
+        assert get_disabled_skill_names(platform="telegram") == {"tg-skill"}
+
+    def test_non_local_source_does_not_use_cli_bucket(self, home, monkeypatch):
+        monkeypatch.setenv("HERMES_SESSION_SOURCE", "tool")
+        assert get_disabled_skill_names() == set()
+
 
 def test_skill_config_home_vars_use_subprocess_home(tmp_path, monkeypatch):
     """``~`` / ``$HOME`` / ``${HOME}`` defaults resolve against the HOME tools receive, not the

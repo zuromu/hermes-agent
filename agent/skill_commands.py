@@ -130,7 +130,7 @@ def skills_loaded_by_scaffold(content: Any) -> list[str]:
 
 
 def _resolve_skill_commands_platform() -> Optional[str]:
-    """Current platform scope for disabled-skill filtering, or None (CLI, RL,
+    """Current platform scope for disabled-skill filtering, or None (RL,
     scripts). A change invalidates the scan cache so each platform sees its
     own ``skills.platform_disabled`` view.
 
@@ -138,11 +138,10 @@ def _resolve_skill_commands_platform() -> Optional[str]:
     that was populated for a different platform's ``skills.platform_disabled`` view (#14536).
     """
     try:
-        from gateway.session_context import get_session_env
-        resolved_platform = os.getenv("HERMES_PLATFORM") or get_session_env("HERMES_SESSION_PLATFORM")
+        from agent.skill_utils import resolve_skill_platform
+        return resolve_skill_platform()
     except Exception:
-        resolved_platform = os.getenv("HERMES_PLATFORM")
-    return resolved_platform or None
+        return os.getenv("HERMES_PLATFORM") or None
 
 
 def _resolve_skill_commands_home() -> str:

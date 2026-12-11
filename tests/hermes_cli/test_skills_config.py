@@ -68,6 +68,18 @@ class TestIsSkillDisabled:
         from tools.skills_tool import _is_skill_disabled
         assert _is_skill_disabled("discord-skill") is True
 
+    @patch("hermes_cli.config.load_config")
+    def test_local_surface_source_uses_cli_platform(self, mock_load, monkeypatch):
+        """#168090: a CLI/TUI/desktop session binds SOURCE, not PLATFORM."""
+        mock_load.return_value = {"skills": {
+            "platform_disabled": {"cli": ["cli-skill"]}
+        }}
+        monkeypatch.delenv("HERMES_PLATFORM", raising=False)
+        monkeypatch.delenv("HERMES_SESSION_PLATFORM", raising=False)
+        monkeypatch.setenv("HERMES_SESSION_SOURCE", "cli")
+        from tools.skills_tool import _is_skill_disabled
+        assert _is_skill_disabled("cli-skill") is True
+
 
 # ---------------------------------------------------------------------------
 # get_disabled_skill_names — explicit platform param & env var fallback
