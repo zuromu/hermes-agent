@@ -680,3 +680,20 @@ def test_explicit_ttfb_max_seconds_still_caps(tmp_path, monkeypatch):
     wd = h._resolve_nonstream_watchdogs(agent, {"model": "gpt-5.5", "input": huge_input})
 
     assert wd.ttfb_timeout == 90.0, f"explicit cap ignored: {wd.ttfb_timeout}"
+
+
+def test_configured_request_timeout_raises_implicit_watchdogs(tmp_path, monkeypatch):
+    """#168280: providers.<id>.request_timeout_seconds is the operator's patience for
+    one request; the implicit TTFB and cloud stale cutoffs must not kill it earlier.
+    An explicit HERMES_CODEX_TTFB_TIMEOUT_SECONDS still wins."""
+    from agent import chat_completion_helpers as h
+
+    agent = _make_codex_agent(tmp_path, monkeypatch)
+    monkeypatch.setattr(h, "get_provider_request_timeout", lambda provider, model=None: 400.0)
+    kwargs = {"model": "gpt-5.5", "input": "hi"}
+
+    assert h._resolve_nonstream_watchdogs(agent, kwargs).ttfb_timeout == 400.0
+    assert h._cloud_stale_timeout_for(agent, kwargs) == 400.0
+
+    monkeypatch.setenv("HERMES_CODEX_TTFB_TIMEOUT_SECONDS", "45")
+    assert h._resolve_nonstream_watchdogs(agent, kwargs).ttfb_timeout == 45.0

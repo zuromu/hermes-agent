@@ -689,6 +689,11 @@ def _cloud_stale_timeout_for(agent, api_kwargs: dict) -> float:
         return explicit
     base, explicit_env = _stream_env_stale_base()
     timeout = _cloud_stale_timeout(base, api_kwargs)
+    # An explicit request timeout is the operator's patience for one request; the
+    # implicit stale ceiling must not kill a stream that is still inside it.
+    request_timeout = get_provider_request_timeout(agent.provider, agent.model)
+    if request_timeout is not None and not explicit_env:
+        timeout = max(timeout, request_timeout)
     return timeout if explicit_env else cap_to_run_budget(agent, timeout)
 
 
@@ -1192,6 +1197,11 @@ def _resolve_nonstream_watchdogs(agent, api_kwargs: dict) -> _NonStreamWatchdogs
     ttfb_enabled = codex
     ttfb_explicit = env_float("HERMES_CODEX_TTFB_TIMEOUT_SECONDS", -1.0) != -1.0
     ttfb_timeout = env_float("HERMES_CODEX_TTFB_TIMEOUT_SECONDS", 120.0)
+    # An explicit request timeout is the operator's patience for one request; the
+    # implicit no-event cutoff must not kill it earlier.
+    request_timeout = get_provider_request_timeout(getattr(agent, "provider", None), getattr(agent, "model", None))
+    if request_timeout is not None and not ttfb_explicit:
+        ttfb_timeout = max(ttfb_timeout, request_timeout)
     if ttfb_timeout <= 0:
         ttfb_enabled = False
     elif codex and not local:
