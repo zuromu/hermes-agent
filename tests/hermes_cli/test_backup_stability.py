@@ -5,6 +5,7 @@ import json
 import os
 import sqlite3
 import stat
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -14,6 +15,7 @@ from hermes_cli.backup import (
     _atomic_output_path,
     _backup_operation_lock,
     _write_full_zip_backup,
+    create_pre_update_backup,
     create_quick_snapshot,
     list_quick_snapshots,
 )
@@ -189,6 +191,38 @@ def test_failed_automatic_backup_preserves_previous_archive(tmp_path, monkeypatc
     assert _write_full_zip_backup(archive, home) is None
     assert archive.read_bytes() == b"previous-valid-backup"
     assert list(tmp_path.glob(".*.partial")) == []
+
+
+def test_locked_sqlite_file_keeps_pre_update_salvage(tmp_path, monkeypatch) -> None:
+    """Regression for #167954: one unreadable SQLite file must not throw the whole
+    automatic backup away; the rest of the home is kept as *.incomplete.zip."""
+    from hermes_cli import backup
+
+    home = tmp_path / ".hermes"
+    home.mkdir()
+    (home / "config.yaml").write_bytes(b"model: test\n")
+    locked_db = home / "pin" / "Default" / "History.db"
+    locked_db.parent.mkdir(parents=True)
+    with sqlite3.connect(locked_db) as conn:
+        conn.execute("CREATE TABLE sample (value TEXT)")
+
+    real_snapshot = backup._snapshot_db
+
+    def _snapshot_db(src, dst) -> bool:
+        if Path(src) == locked_db:
+            return False
+        return real_snapshot(src, dst)
+
+    monkeypatch.setattr(backup, "_snapshot_db", _snapshot_db)
+
+    assert create_pre_update_backup(hermes_home=home) is None
+
+    salvage = list((home / "backups").glob("pre-update-*.incomplete.zip"))
+    assert len(salvage) == 1, "the rest of the backup must be kept as a salvage archive"
+    with zipfile.ZipFile(salvage[0]) as zf:
+        assert zf.read("config.yaml") == b"model: test\n"
+        assert not any(name.endswith("History.db") for name in zf.namelist())
+        assert zf.testzip() is None
 
 
 @pytest.mark.platforms("posix")  # directory fsync is a no-op on Windows
