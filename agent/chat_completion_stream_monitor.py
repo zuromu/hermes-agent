@@ -9,6 +9,7 @@ import contextlib
 import logging
 import time
 from types import SimpleNamespace
+from typing import Any
 from urllib.parse import urlsplit
 
 from agent import chat_completion_wait_notice as wn
@@ -16,6 +17,7 @@ from agent.process_transport import is_local_server
 from agent.proxy_bypass import is_loopback_host
 from agent.sleep_clock import SleepWatch
 from agent.stream_max_lifetime import StreamLifetime, StreamLifetimeExceeded, resolve_stream_max_lifetime
+from agent.stream_single_writer import claim_stream_writer
 logger = logging.getLogger(__name__)
 
 # Kills of one dispatched attempt whose worker never unwinds before the monitor gives up on it.
@@ -38,6 +40,38 @@ class StreamingWaitMonitor:
     def _claims_liveness(self) -> bool:
         since = self._liveness_withheld_at
         return since is None or self.last_chunk_time["t"] > since
+
+    def _chat_stream_created(self, raw_stream: Any) -> None:
+        """Stream-created hook: request bookkeeping plus transport liveness."""
+        response = self._attempt_stream_response = getattr(raw_stream, "response", None)
+        self._watch_transport_liveness(response)
+        self.agent._capture_rate_limits(response)
+        self.agent._capture_credits(response)
+        self.agent._capture_nous_model_switch(response)
+        self.agent._stream_diag_capture_response(self.clients.diag, response)
+        self.agent._check_openrouter_cache_status(response)
+        self._writer_token = claim_stream_writer(self.agent)
+        self._reabort_if_cancelled(response)
+
+    def _watch_transport_liveness(self, response: Any) -> None:
+        """Stamp liveness on raw transport bytes, not only decoded chunks.
+
+        Gateways keep a healthy SSE stream open with comment frames (``: keepalive``).
+        The SDK decodes those into no chunk, so ``last_chunk_time`` never moved and the
+        stale watchdog killed a live connection. Wrapping the response's byte iterator
+        refreshes the clock for every frame, comments included; ``stream_max_lifetime``
+        stays the outer cap."""
+        iter_bytes = getattr(response, "iter_bytes", None)
+        if not callable(iter_bytes):
+            return
+        def _iter_bytes_with_liveness(*args, **kwargs):
+            for chunk in iter_bytes(*args, **kwargs):
+                self.last_chunk_time["t"] = time.time()
+                yield chunk
+        try:
+            response.iter_bytes = _iter_bytes_with_liveness
+        except (AttributeError, TypeError):
+            logger.debug("Could not watch transport liveness on %r", type(response).__name__, exc_info=True)
 
     def _rearm_or_abandon_after_kill(self, elapsed: float) -> None:
         """After a stale kill: re-arm the stale timer and announce the reconnect, unless the

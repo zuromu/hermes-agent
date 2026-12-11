@@ -2870,16 +2870,6 @@ class _StreamingCall(StreamingWaitMonitor):
         stream_kwargs = bypass_chat_sdk_request_transform(stream_kwargs, request_client)
         return request_client.chat.completions.create(**stream_kwargs)
 
-    def _chat_stream_created(self, raw_stream: Any) -> None:
-        response = self._attempt_stream_response = getattr(raw_stream, "response", None)
-        self.agent._capture_rate_limits(response)
-        self.agent._capture_credits(response)
-        self.agent._capture_nous_model_switch(response)
-        self.agent._stream_diag_capture_response(self.clients.diag, response)
-        self.agent._check_openrouter_cache_status(response)
-        self._writer_token = claim_stream_writer(self.agent)
-        self._reabort_if_cancelled(response)
-
     def _reabort_if_cancelled(self, response: Any) -> None:
         """Interrupt/stale abort that raced ``create()``: the one-shot pool sweep ran while
         the connect/TLS window held no socket yet (``tcp_force_closed=0``), so nothing stopped
