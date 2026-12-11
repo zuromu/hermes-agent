@@ -282,6 +282,54 @@ class TestDisabledSkillsJsonArrayString:
         assert get_disabled_skill_names() == {"skill-a", "skill-b"}
 
 
+class TestDisabledSkillsLocalSurfacePlatform:
+    """Local surfaces (CLI/TUI/desktop) bind ``HERMES_SESSION_SOURCE``, not a platform, and the
+    skills picker writes their disabled list under ``platform_disabled.cli`` (#168090)."""
+
+    def _write_config(self, tmp_path):
+        hermes_home = tmp_path / ".hermes"
+        hermes_home.mkdir()
+        (hermes_home / "config.yaml").write_text(
+            "skills:\n"
+            "  platform_disabled:\n"
+            "    cli:\n"
+            "      - demo-skill\n"
+            "    telegram:\n"
+            "      - telegram-skill\n",
+            encoding="utf-8",
+        )
+        return hermes_home
+
+    @pytest.mark.parametrize("source", ["cli", "tui", "desktop", ""])
+    def test_local_session_source_applies_cli_platform_disabled(
+        self, tmp_path, monkeypatch, source
+    ):
+        hermes_home = self._write_config(tmp_path)
+        monkeypatch.setenv("HERMES_HOME", str(hermes_home))
+        monkeypatch.delenv("HERMES_PLATFORM", raising=False)
+        monkeypatch.delenv("HERMES_SESSION_PLATFORM", raising=False)
+        monkeypatch.setenv("HERMES_SESSION_SOURCE", source)
+        assert get_disabled_skill_names() == {"demo-skill"}
+
+    def test_gateway_platform_wins_over_session_source(self, tmp_path, monkeypatch):
+        hermes_home = self._write_config(tmp_path)
+        monkeypatch.setenv("HERMES_HOME", str(hermes_home))
+        monkeypatch.delenv("HERMES_PLATFORM", raising=False)
+        monkeypatch.setenv("HERMES_SESSION_PLATFORM", "telegram")
+        monkeypatch.setenv("HERMES_SESSION_SOURCE", "cli")
+        assert get_disabled_skill_names() == {"telegram-skill"}
+
+    def test_non_local_session_source_has_no_platform_scope(
+        self, tmp_path, monkeypatch
+    ):
+        hermes_home = self._write_config(tmp_path)
+        monkeypatch.setenv("HERMES_HOME", str(hermes_home))
+        monkeypatch.delenv("HERMES_PLATFORM", raising=False)
+        monkeypatch.delenv("HERMES_SESSION_PLATFORM", raising=False)
+        monkeypatch.setenv("HERMES_SESSION_SOURCE", "subagent")
+        assert get_disabled_skill_names() == set()
+
+
 
 def test_skill_config_home_vars_use_subprocess_home(tmp_path, monkeypatch):
     """``~`` / ``$HOME`` / ``${HOME}`` defaults resolve against the HOME tools receive, not the
