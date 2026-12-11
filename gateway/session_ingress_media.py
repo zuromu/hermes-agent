@@ -442,6 +442,14 @@ def _file_identity(path):
     return saved.st_dev, saved.st_ino
 
 
+def _same_file(left, right):
+    """Whether two paths name one file: a case alias on a case-insensitive volume, or a hard link."""
+    try:
+        return _file_identity(Path(left)) == _file_identity(Path(right))
+    except (OSError, ValueError):
+        return False
+
+
 def _held_file_identities(paths, root):
     identities = set()
     try:
@@ -556,6 +564,7 @@ def _unlink_unheld(references, held, identities, touched):
         try:
             with _lease_lock:
                 if (reference['path'] in _leases or reference['path'] in touched
+                        or any(_same_file(reference['path'], holder) for holder in (*_leases, *touched))
                         or path.parent.resolve() != path.parent
                         or _file_identity(path) in identities):
                     continue

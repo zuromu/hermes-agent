@@ -53,12 +53,14 @@ def _history_mentions(conn, references, after_id=0):
     directory, so only rows that could name a candidate reach Python's exact substring test."""
     # Matched by the content-addressed tail ``<sha256>/<name>`` with either separator, so every
     # spelling a note can carry (the host path, a sandbox backend's ``to_agent_visible_cache_path``)
-    # counts as a mention.
+    # counts as a mention. The name matches case-insensitively: on a case-insensitive volume
+    # (macOS, Windows) a mention of one alias names the file, and over-retaining a same-named file
+    # on a case-sensitive volume is safer than unlinking bytes a note still points at.
     needles = {}
     for reference in references:
         raw = reference['path']
         for tail in (reference['sha256'] + sep + Path(raw).name for sep in ('/', '\\')):
-            needles[tail] = needles[json.dumps(tail)[1:-1]] = raw
+            needles[tail.casefold()] = needles[json.dumps(tail)[1:-1].casefold()] = raw
     prefixes = sorted({reference['sha256'] for reference in references})
     # The digests are ONE bound JSON array, never one ``instr`` term each: the statement's size
     # must not grow with the candidate count (SQLite's expression-depth limit fails at ~1000 terms).
@@ -67,7 +69,8 @@ def _history_mentions(conn, references, after_id=0):
     mentioned = set()
     for (content,) in conn.execute(query, (json.dumps(prefixes), *((after_id,) if after_id else ()))):
         text = content.decode('utf-8', 'replace') if isinstance(content, bytes) else str(content)
-        mentioned.update(raw for needle, raw in needles.items() if needle in text)
+        folded = text.casefold()
+        mentioned.update(raw for needle, raw in needles.items() if needle in folded)
     return mentioned
 
 
