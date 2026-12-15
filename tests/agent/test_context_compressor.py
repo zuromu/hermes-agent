@@ -2287,6 +2287,16 @@ class TestThresholdTokensCap:
         comp.update_model("model-b", context_length=2_000_000)
         assert comp.threshold_tokens == cap
 
+    def test_cap_realigns_threshold_percent_to_the_installed_trigger(self):
+        """#170657: /context printed the ratio beside the capped count ("90,000 (75%)" on a
+        131,072-token window). The percent must describe the trigger the cap installed."""
+        comp = ContextCompressor(
+            "model-a", threshold_percent=0.75, threshold_tokens_cap=90_000,
+            quiet_mode=True, config_context_length=131_072,
+        )
+        assert comp.threshold_tokens == 90_000
+        assert comp.threshold_percent == pytest.approx(90_000 / 131_072)
+
 
 
 class TestHistoricalToolCallArgumentsStayCanonical:

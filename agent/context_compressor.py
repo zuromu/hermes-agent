@@ -2624,12 +2624,19 @@ class ContextCompressor(
         """Clamp threshold_tokens to the configured cap (itself clamped to the context length) and to the
         auxiliary summariser's window when the feasibility probe installed one."""
         cap = self._effective_threshold_cap(self.context_length)
+        lowered = False
         if cap is not None and cap < self.threshold_tokens:
             self.threshold_tokens = cap
+            lowered = True
         # Durable, so every recomputation honours it rather than a one-time assignment (#114707).
         _aux_ceiling = getattr(self, "_aux_context_ceiling", None)
         if isinstance(_aux_ceiling, int) and 0 < _aux_ceiling < self.threshold_tokens:
             self.threshold_tokens = _aux_ceiling
+            lowered = True
+        # threshold_percent is printed beside threshold_tokens (/context, the init notice), so once a
+        # cap lowers the trigger it must describe the installed count, not the ratio it replaced (#170657).
+        if lowered and self.context_length:
+            self.threshold_percent = self.threshold_tokens / self.context_length
 
     @staticmethod
     def _effective_threshold_percent(context_length: int, threshold_percent: float) -> float:
