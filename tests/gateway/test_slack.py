@@ -1205,6 +1205,25 @@ class TestStandaloneSendUserDmResolution:
 
 
     @pytest.mark.asyncio
+    async def test_user_prefixed_target_resolves_dm_before_post(self):
+        """The parser's ``user:U...`` pseudo-id must open the DM too, not go out as a channel."""
+        _slack_mod._slack_dm_cache.clear()
+        open_resp = self._mock_resp({"ok": True, "channel": {"id": "D777666555"}})
+        post_resp = self._mock_resp({"ok": True, "ts": "123.456"})
+        session = self._mock_session(open_resp, post_resp)
+        config = PlatformConfig(enabled=True, token="xoxb-fake-token")
+
+        with patch.object(_slack_mod.aiohttp, "ClientSession", return_value=session):
+            result = await _slack_mod._standalone_send(config, "user:U1234509876", "hello")
+
+        assert result["success"] is True
+        assert result["chat_id"] == "D777666555"
+        posted = session.post.call_args.kwargs["json"]
+        assert posted["channel"] == "D777666555"
+        _slack_mod._slack_dm_cache.clear()
+
+
+    @pytest.mark.asyncio
     async def test_user_id_media_delivery_resolves_dm_before_upload(self, tmp_path):
         """Media path composes with DM resolution: files_upload_v2 gets D…"""
         _slack_mod._slack_dm_cache.clear()
@@ -4316,6 +4335,22 @@ class TestEnsureDmConversation:
         )
 
         resolved = await adapter._ensure_dm_conversation("U123ABCDEF")
+
+        assert resolved == "D999NEW"
+        adapter._app.client.conversations_open.assert_awaited_once_with(
+            users="U123ABCDEF"
+        )
+
+    @pytest.mark.asyncio
+    async def test_user_prefixed_target_is_opened_as_dm(self, adapter):
+        """``send_targets`` emits ``user:U...`` for a bare user-ID target; the prefix must not
+        skip DM resolution (cron ``deliver: slack:U...`` reached chat.postMessage with the
+        pseudo-id and failed with channel_not_found)."""
+        adapter._app.client.conversations_open = AsyncMock(
+            return_value={"ok": True, "channel": {"id": "D999NEW"}}
+        )
+
+        resolved = await adapter._ensure_dm_conversation("user:U123ABCDEF")
 
         assert resolved == "D999NEW"
         adapter._app.client.conversations_open.assert_awaited_once_with(

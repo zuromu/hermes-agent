@@ -1935,6 +1935,9 @@ class SlackAdapter(SlackSocketLifecycleMixin, SlackVaultCodeMixin, BasePlatformA
         #17261, #19236.
         """
         cid = str(chat_id or "")
+        # send_targets spells a bare user-ID target as user:U...; the prefix is a target
+        # pseudo-id, not a conversation, so resolve the user underneath it (#171042).
+        cid = cid.removeprefix("user:")
         if not cid or cid[0] not in ("U", "W"):
             return chat_id
         cache_key = f"{team_id or ''}:{cid}"
@@ -6852,6 +6855,8 @@ async def _standalone_send(
     # to a DM conversation ID (D...) first via conversations.open so `deliver=slack:U…` cron jobs reach the
     # user's DM instead of failing with channel_not_found (#17444).
     chat_id = str(chat_id or "")
+    # send_targets spells a bare user-ID target as user:U... (#171042).
+    chat_id = chat_id.removeprefix("user:")
     if chat_id[:1] in ("U", "W"):
         resolved = None
         for _tok in tokens:
