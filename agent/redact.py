@@ -810,6 +810,26 @@ _HASH_ALGO_NAMES = frozenset({
     "sha3-384", "sha3-512", "blake2b", "blake2s", "ripemd160", "crc32", "crc32c",
 })
 
+# A Vault unseal key is 32 random bytes, printed as 64 hex chars or as 44-char base64. The label
+# names the credential, so it is matched by name; the value shape keeps prose after the label
+# (paths, placeholders, ordinary words) and unlabelled hashes out. ``unseal_key=`` was already
+# covered by the ENV pass; this covers the labelled prose and JSON/YAML field forms.
+_UNSEAL_KEY_RE = re.compile(
+    r"(?P<label>\bunseal[ \t_.\-]?key\b[\"']?[ \t]*(?::|=)[ \t]*)"
+    r"(?P<quote>[\"']?)(?P<value>[0-9a-fA-F]{64}(?![0-9a-fA-F])|[A-Za-z0-9+/]{43}=(?![A-Za-z0-9+/]))(?P=quote)",
+    re.IGNORECASE,
+)
+
+
+def _redact_unseal_keys(text: str, mask) -> str:
+    """Mask a Vault unseal key next to its label (``Vault unseal key: …``, ``"unseal_key": "…"``)."""
+    if "unseal" not in text.lower():
+        return text
+    return _UNSEAL_KEY_RE.sub(
+        lambda m: f"{m.group('label')}{m.group('quote')}{mask(m.group('value'))}{m.group('quote')}",
+        text)
+
+
 # ``NAME=user:pass`` is only a Basic pair when NAME says it holds one: ``IMAGE=redis:7-alpine``,
 # ``BRANCH=origin:feature2``, ``LS_COLORS=...:mh=00:...`` and ``Server=tcp:db,1433`` are colon
 # values under names that never carry credentials (#149435 review).
@@ -1547,6 +1567,9 @@ def redact_credential_shapes(text: str, *, force: bool = False, code_file: bool 
     # Key blocks first: a body line holding a token prefix (``gAAAA``) would otherwise be masked into
     # ``gAAAAh...Y2Nj`` and end the partial-key run there, leaving the lines past it visible.
     text = _redact_private_key_blocks(text)
+    # A Vault unseal key labelled in prose or as a field: the label names it, whatever surface
+    # (export, log, tool result) the text came from.
+    text = _redact_unseal_keys(text, _mask_token_nonreusable if file_read else _mask_token)
     # Control/zero-width chars can split a token body so _PREFIX_RE alone misses it.
     if _has_known_prefix_substring(text):
         _prefix_sub = _mask_token_nonreusable if file_read else _mask_token

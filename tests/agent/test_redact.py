@@ -2000,3 +2000,32 @@ class TestPasswordOnlyConnStrings:
             t0 = time.perf_counter()
             redact_sensitive_text(text, force=True)
             assert time.perf_counter() - t0 < 0.5, unit
+
+
+class TestVaultUnsealKey:
+    """Regression for #170947. A Vault unseal key written as labelled prose kept its value in
+    a ``--redact`` export: the assignment passes know ``unseal_key=``, but no pass reads
+    ``Vault unseal key:``. The label names the credential, so the value is masked by label;
+    an ordinary SHA-256 digest without that label stays as written.
+    """
+
+    UNSEAL_KEY = "0123456789abcdef" * 4
+    UNSEAL_KEY_B64 = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+
+    @pytest.mark.parametrize("text", [
+        "Vault unseal key: " + UNSEAL_KEY,
+        "vault unseal key: " + UNSEAL_KEY,
+        "Unseal Key: " + UNSEAL_KEY,
+        "unseal_key: " + UNSEAL_KEY,
+        '"unseal_key": "' + UNSEAL_KEY + '"',
+        "Vault unseal key: " + UNSEAL_KEY_B64,
+    ])
+    def test_labelled_unseal_key_is_masked(self, text):
+        out = redact_sensitive_text(text, force=True)
+        assert self.UNSEAL_KEY not in out
+        assert self.UNSEAL_KEY_B64 not in out
+        assert "unseal" in out.lower()
+
+    def test_sha256_digest_without_the_label_is_untouched(self):
+        text = "- SHA256 of exported body: `" + self.UNSEAL_KEY + "`"
+        assert redact_sensitive_text(text, force=True) == text

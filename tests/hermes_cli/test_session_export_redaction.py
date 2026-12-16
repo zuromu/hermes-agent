@@ -104,6 +104,25 @@ class TestRedactSessionData:
         assert token in session["title"], "redaction must return a copy"
 
 
+class TestLabelledVaultUnsealKey:
+    def test_export_redacts_a_labelled_unseal_key(self):
+        """A Vault unseal key in prose survived ``sessions export --redact``: the
+        export passes every string through the force-mode redactor, which knew
+        ``unseal_key=`` but not the labelled ``Vault unseal key:`` form."""
+        from hermes_cli.session_export_md import (
+            redact_session_data,
+            render_session_markdown,
+        )
+
+        key = "0123456789abcdef" * 4
+        session = _session_fixture()
+        session["title"] = f"vault setup, unseal key: {key}"
+        session["messages"][0]["content"] = f"Vault unseal key: {key}"
+        out = redact_session_data(session)
+        assert key not in str(out)
+        assert key not in render_session_markdown(out, fmt="md")
+
+
 class TestRenderedExportIsClean:
     def test_markdown_render_contains_no_token(self):
         """End-to-end: --redact output file must not contain the token
