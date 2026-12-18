@@ -537,3 +537,21 @@ def test_anthropic_usage_never_disables_a_credential_it_cannot_refresh(tmp_path,
     assert seen == ["sk-ant-oat01-stale", "sk-ant-oat01-explicit"]
     assert posts == []
     assert _stored_anthropic_entry(auth_path) == before
+
+
+def test_anthropic_utilization_is_a_percent_not_a_fraction(tmp_path, monkeypatch):
+    """Anthropic's /api/oauth/usage reports ``utilization`` as a percent (0-100), so a window at
+    1% used reads 1%, not 100% (#147006)."""
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    monkeypatch.setattr(account_usage, "resolve_anthropic_token", lambda: "sk-ant-oat01-fake-token")
+    monkeypatch.setattr(account_usage, "_get_json", lambda url, headers, *, timeout: {
+        "five_hour": {"utilization": 1.0, "resets_at": "2026-10-11T23:00:00+00:00"},
+        "seven_day": {"utilization": 0.5, "resets_at": "2026-10-14T05:00:00+00:00"},
+    })
+
+    snapshot = account_usage.fetch_account_usage("anthropic")
+
+    assert snapshot is not None
+    used = {window.label: window.used_percent for window in snapshot.windows}
+    assert used["Current session"] == 1.0
+    assert used["Current week"] == 0.5
