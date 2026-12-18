@@ -5,6 +5,7 @@ users on RAM-based tmpfs ``/tmp`` can point session temp files (background
 logs/pid/exit files, code-execution sandboxes) at real storage.
 """
 
+import logging
 import os
 import sys
 from pathlib import Path
@@ -192,6 +193,67 @@ def test_cleanup_terminal_temp_cache_uninspectable_residue_is_not_counted(tmp_pa
     monkeypatch.setattr(local_mod.os, "lstat", lstat)
     assert local_mod.cleanup_terminal_temp_cache(max_age_hours=24) == 0
     assert tried == [residue] and residue.exists()
+
+
+def _isolate_temp_env(monkeypatch, tmp_path) -> Path:
+    """Drop inherited temp candidates and pin the managed cache dir under tmp_path."""
+    for var in ("TERMINAL_TEMP_DIR", "TMPDIR", "TMP", "TEMP"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / ".hermes"))
+    return tmp_path / ".hermes" / "cache" / "terminal"
+
+
+_not_root = pytest.mark.skipif(
+    getattr(os, "geteuid", lambda: -1)() == 0, reason="root ignores permission bits")
+
+
+@pytest.mark.platforms("posix")
+def test_vanished_tmpdir_falls_through(tmp_path, monkeypatch):
+    """A TMPDIR that vanished after the process started must not reach mkstemp."""
+    cache = _isolate_temp_env(monkeypatch, tmp_path)
+    gone = tmp_path / "gone"
+    gone.mkdir()
+    monkeypatch.setenv("TMPDIR", str(gone))
+    env = _make_local_env({})
+    gone.rmdir()
+    assert Path(env.get_temp_dir()) == cache
+
+
+@pytest.mark.platforms("posix")
+@_not_root
+def test_unwritable_tmpdir_falls_through(tmp_path, monkeypatch):
+    """A TMPDIR that turned read-only falls through instead of raising EACCES later."""
+    cache = _isolate_temp_env(monkeypatch, tmp_path)
+    blocked = tmp_path / "blocked"
+    blocked.mkdir()
+    blocked.chmod(0o555)
+    monkeypatch.setenv("TMPDIR", str(blocked))
+    env = _make_local_env({})
+    assert Path(env.get_temp_dir()) == cache
+
+
+@pytest.mark.platforms("posix")
+@_not_root
+def test_unwritable_terminal_temp_dir_falls_through(tmp_path, monkeypatch):
+    cache = _isolate_temp_env(monkeypatch, tmp_path)
+    blocked = tmp_path / "blocked"
+    blocked.mkdir()
+    blocked.chmod(0o555)
+    env = _make_local_env({"TERMINAL_TEMP_DIR": str(blocked)})
+    assert Path(env.get_temp_dir()) == cache
+
+
+@pytest.mark.platforms("posix")
+def test_skipped_candidate_is_reported(tmp_path, monkeypatch, caplog):
+    """Falling through silently would hide that the configured dir is not used."""
+    _isolate_temp_env(monkeypatch, tmp_path)
+    gone = tmp_path / "gone"
+    monkeypatch.setenv("TMPDIR", str(gone))
+    env = _make_local_env({})
+    with caplog.at_level(logging.WARNING, logger="terminal_backends.local"):
+        env.get_temp_dir()
+    assert any(str(gone) in record.getMessage() and "TMPDIR" in record.getMessage()
+               for record in caplog.records), caplog.text
 
 
 if __name__ == "__main__":

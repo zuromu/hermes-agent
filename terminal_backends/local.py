@@ -1573,9 +1573,17 @@ class LocalEnvironment(BaseEnvironment):
             return p.rstrip("/") or "/"
         for env_var in ("TERMINAL_TEMP_DIR", "TMPDIR", "TMP", "TEMP"):
             candidate = self.env.get(env_var) or os.environ.get(env_var)
-            if candidate and candidate.startswith("/") and (
-                    env_var != "TERMINAL_TEMP_DIR" or os.path.isdir(candidate)):
+            if not candidate or not candidate.startswith("/"):
+                continue
+            # A directory that was right when the process started can vanish,
+            # fill or turn read-only while it runs (long-lived gateway): check
+            # every candidate, not just TERMINAL_TEMP_DIR, and fall through to
+            # the next one instead of handing mkstemp a path it cannot use.
+            if os.path.isdir(candidate) and os.access(candidate, os.W_OK | os.X_OK):
                 return _posix(candidate)
+            logger.warning(
+                "Ignoring unusable %s=%s: %s", env_var, candidate,
+                "not a directory" if not os.path.isdir(candidate) else "not writable")
         try:
             cache_dir = _default_terminal_temp_dir()
             cache_dir.mkdir(parents=True, exist_ok=True)
