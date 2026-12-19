@@ -262,8 +262,20 @@ def _cached_nvidia_gpu_query(ttl_s: float = _GPU_QUERY_TTL_S) -> dict | None:
         if out.returncode != 0 or not out.stdout.strip():
             _gpu_query_cache = (now, None)
             return None
-        total_mib, free_mib, name, raw_id, used_mib, util = next(
-            csv.reader(out.stdout.strip().splitlines(), skipinitialspace=True))
+        # One row per card, in PCI order: on a hybrid machine the first is usually the
+        # small internal GPU, while llama.cpp places layers on the largest card it sees.
+        # Budget against that one, not against whichever enumerates first (#171881).
+        sized = []
+        for row in csv.reader(out.stdout.strip().splitlines(), skipinitialspace=True):
+            with suppress(ValueError, IndexError):
+                sized.append((int(row[0]), row))
+        if not sized:
+            _gpu_query_cache = (now, None)
+            return None
+        total_mib, free_mib, name, raw_id, used_mib, util = max(sized, key=lambda item: item[0])[1]
+        if len(sized) > 1:
+            logger.info("nvidia-smi reports %d GPUs; budgeting against the largest: %s",
+                        len(sized), name.strip())
         pci_id = None
         with suppress(ValueError):  # N/A or unsupported identity must not lose memory data.
             pci_id = int(raw_id, 16)
@@ -299,19 +311,28 @@ def _cuda_driver_pool() -> tuple[int, bool | None] | None:
     with suppress(OSError, AttributeError):
         if cuda.cuInit(0) != 0:
             return None
-        dev = ctypes.c_int()
-        if cuda.cuDeviceGet(ctypes.byref(dev), 0) != 0:
+        count = ctypes.c_int()
+        if cuda.cuDeviceGetCount(ctypes.byref(count)) != 0 or count.value <= 0:
             return None
-        total = ctypes.c_size_t()
+        # Same choice as the nvidia-smi query above: the largest card, because device 0 is
+        # not necessarily the one llama.cpp places layers on (#171881).
+        best: tuple[int, bool | None] | None = None
         getter = getattr(cuda, "cuDeviceTotalMem_v2", None) or cuda.cuDeviceTotalMem
-        if getter(ctypes.byref(total), dev) != 0 or total.value <= 0:
-            return None
-        integrated: bool | None = None
-        attr = ctypes.c_int()
-        if cuda.cuDeviceGetAttribute(
-                ctypes.byref(attr), _CU_DEVICE_ATTRIBUTE_INTEGRATED, dev) == 0:
-            integrated = bool(attr.value)
-        return total.value, integrated
+        for index in range(count.value):
+            dev = ctypes.c_int()
+            if cuda.cuDeviceGet(ctypes.byref(dev), index) != 0:
+                continue
+            total = ctypes.c_size_t()
+            if getter(ctypes.byref(total), dev) != 0 or total.value <= 0:
+                continue
+            integrated: bool | None = None
+            attr = ctypes.c_int()
+            if cuda.cuDeviceGetAttribute(
+                    ctypes.byref(attr), _CU_DEVICE_ATTRIBUTE_INTEGRATED, dev) == 0:
+                integrated = bool(attr.value)
+            if best is None or total.value > best[0]:
+                best = (total.value, integrated)
+        return best
     return None
 
 
