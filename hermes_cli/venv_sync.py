@@ -678,6 +678,7 @@ def prepare_launch(project_root: Path, argv: list[str]) -> Path | None:
 
     command = command_argv(argv)
     if (command[:1] == ["pm"]
+            or command[:1] == ["completion"]
             or _METADATA_FLAGS & set(argv)
             # This is the recovery path shown by the Desktop when a pending update has
             # fenced the gateway. Completing that same tail first can take minutes and

@@ -166,6 +166,19 @@ def test_help_probes_skip_the_pm_verdict(monkeypatch, argv):
         main.main()
 
 
+@pytest.mark.parametrize("argv", [["completion", "bash"], ["completion", "zsh"], ["completion", "fish"]])
+def test_completion_skips_the_pm_verdict(monkeypatch, argv):
+    """A shell startup line evaluates ``hermes completion <shell>``: print it, no PM scan."""
+    from hermes_cli import main, venv_sync
+
+    _stub_fast_launchers(main, monkeypatch)
+    monkeypatch.setattr(venv_sync, "check_runtime", lambda _root: pytest.fail("completion paid the PM scan"))
+    monkeypatch.setattr(main, "_build_cli_parser", lambda: sys.exit(0))
+    monkeypatch.setattr(sys, "argv", ["hermes", *argv])
+    with pytest.raises(SystemExit):
+        main.main()
+
+
 @pytest.mark.parametrize("flag", ["--help", "--version"])
 def test_forwarded_metadata_flags_still_activate(checked_store, monkeypatch, flag):
     from hermes_cli import main

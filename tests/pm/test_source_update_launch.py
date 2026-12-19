@@ -442,6 +442,18 @@ def test_boot_maintenance_after_a_current_launch_leaves_startup_to_judge_currenc
 
 
 @pytest.mark.platforms("posix")
+def test_completion_does_not_finish_a_source_update(source_launch, tmp_path):
+    """A shell startup line evaluates ``hermes completion <shell>``: it must not sync
+    dependencies, consume the pending tail, or relaunch."""
+    root, _, _ = source_launch
+    assert not pm.venv_is_current(project_root=root)
+    assert venv_sync.prepare_launch(root, ["completion", "bash"]) is None
+    assert not pm.venv_is_current(project_root=root)
+    assert not runtime_facts_path(root).exists()
+    assert not (tmp_path / "completion-calls").exists()
+
+
+@pytest.mark.platforms("posix")
 def test_process_spawned_by_the_update_commits_dependencies_but_not_the_tail(source_launch, tmp_path):
     """A process an update spawns before its dependencies are current (its restarted gateway)
     must not boot on a tree built for another interpreter; it syncs, but leaves the tail alone."""
