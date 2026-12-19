@@ -204,9 +204,13 @@ def is_self_uninstall_doc(finding: Finding, line: str) -> bool:
 # a note. A root-level test dir (``tests/``, ``fixtures/``) or the unambiguous dunder names at any
 # depth (``src/__tests__/``), plus test-file naming (``foo.test.js``, ``test_foo.py``, and the
 # plural ``tests_state.py`` / ``state_tests.py`` a single-module plugin uses when it has no
-# ``tests/`` dir); a nested ``src/spec/handler.py`` is runtime code and gets no cap.
+# ``tests/`` dir); a nested ``src/spec/handler.py`` is runtime code and gets no cap. A ``test``/
+# ``tests`` segment is a test corpus at any depth (``skills/x/scripts/test/labels.ts``), and an
+# eval pack's ``cases/*.json`` is fixture data: its hostile string is the payload the pack exists
+# to test, not something the plugin runs.
 TEST_TREE_DIRS = {"tests", "test", "testing", "spec", "specs", "fixtures"}
 _TEST_DIRS_ANY_DEPTH = {"__tests__", "__fixtures__", "__mocks__"}
+_NESTED_TEST_DIRS = {"tests", "test"}
 _TEST_FILE_NAME = re.compile(r"^(?:tests?_[^/]*|[^/]*_tests?\.[^./]+|[^/]*\.(?:test|spec)\.[^./]+)$", re.IGNORECASE)
 
 
@@ -276,11 +280,26 @@ def is_inert_fixture_line(finding: Finding, line: str, is_code: bool, rel_path: 
     return not non_literal_exec and all(quoted_data(h) for h in hits)
 
 
+def is_eval_pack_case(rel_path: str) -> bool:
+    """A JSON case directly under an eval pack's ``cases/`` dir (``…/packs/<name>/cases/x.json``):
+    fixture data holding the hostile strings the pack tests the guard against."""
+    p = Path(rel_path)
+    dirs = [part.lower() for part in p.parts[:-1]]
+    return (
+        p.suffix.lower() == ".json"
+        and len(dirs) > 1
+        and dirs[-1] == "cases"
+        and "packs" in dirs[:-1]
+    )
+
+
 def is_test_tree(rel_path: str) -> bool:
     p = Path(rel_path)
     return (
         (len(p.parts) > 1 and p.parts[0].lower() in TEST_TREE_DIRS)
         or any(part.lower() in _TEST_DIRS_ANY_DEPTH for part in p.parts[:-1])
+        or any(part.lower() in _NESTED_TEST_DIRS for part in p.parts[1:-1])
+        or is_eval_pack_case(rel_path)
         or _TEST_FILE_NAME.match(p.name) is not None
     )
 
