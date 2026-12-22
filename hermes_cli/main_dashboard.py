@@ -356,10 +356,11 @@ def _loaded_launchd_backend_jobs(
     plist_dirs: list[tuple[str, Path]] | None = None,
 ) -> list[tuple[str, str, list[str], int | None]]:
     """``(domain, label, program_arguments, live_pid)`` for every LOADED launchd job whose
-    ``ProgramArguments`` is a ``hermes dashboard`` / ``hermes serve`` backend. macOS only (empty
-    elsewhere). Reads the plists (unreadable/malformed ones are skipped) and asks ``launchctl print``
-    per candidate label — a job that is not loaded in any domain is not returned, so an operator's
-    stale plist never claims a process."""
+    ``ProgramArguments`` is a ``hermes dashboard`` / ``hermes serve`` backend, or whose live process
+    is one (a wrapper script that loads secrets and ``exec``s hermes names no hermes command in the
+    plist). macOS only (empty elsewhere). Reads the plists (unreadable/malformed ones are skipped)
+    and asks ``launchctl print`` per candidate label — a job that is not loaded in any domain is not
+    returned, so an operator's stale plist never claims a process."""
     if sys.platform != "darwin":
         return []
     import plistlib
@@ -390,17 +391,28 @@ def _loaded_launchd_backend_jobs(
             if not label or not isinstance(args, list) or not args:
                 continue
             argv = [str(a) for a in args]
-            if _parse_dashboard_runtime(argv) is None:
-                continue
+            declared = _parse_dashboard_runtime(argv)
             domains = ("system",) if kind == "daemon" else (f"gui/{uid}", f"user/{uid}")
             for domain in domains:
                 try:
                     loaded, live_pid = _launchd_print_service_pid(domain, label)
                 except _SYSTEMCTL_ERRORS:
                     loaded, live_pid = False, None
-                if loaded:
-                    jobs.append((domain, label, argv, live_pid))
-                    break
+                if not loaded:
+                    continue
+                if declared is None:
+                    # Wrapper-script job: ProgramArguments is only the wrapper, but launchd's
+                    # live PID is the hermes process it exec'd. Trust it only when that process
+                    # really parses as a backend, and keep its argv as the job's effective argv. ``ps``
+                    # text loses the boundaries of the launcher's ``-c`` source, so exact argv first.
+                    if live_pid is None:
+                        continue
+                    live_argv = _pid_argv(live_pid) or _dashboard_cmdline_for_pid(live_pid)
+                    if live_argv is None or _parse_dashboard_runtime(live_argv) is None:
+                        continue
+                    argv = live_argv
+                jobs.append((domain, label, argv, live_pid))
+                break
     return jobs
 
 
