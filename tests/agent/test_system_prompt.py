@@ -932,6 +932,32 @@ def test_conversation_start_uses_session_start_not_build_time(monkeypatch):
     assert "Conversation started: Thursday, January 01, 2026" in prompt
     assert "Conversation started: Friday" not in prompt
 
+def test_zone_suffix_comes_from_session_start_across_dst(monkeypatch):
+    """Regression for #174442: the START date's abbreviation and offset are the
+    ones in force at the start, not on the day the prompt is rebuilt."""
+    from agent import system_prompt
+
+    chicago = ZoneInfo("America/Chicago")
+    monkeypatch.setattr("hermes_time.now", lambda: datetime(2026, 3, 9, 12, 0, tzinfo=chicago))
+    monkeypatch.setattr("hermes_time.get_timezone", lambda: chicago)
+    agent = _make_agent(
+        session_id="",
+        session_start=datetime(2026, 3, 7, 9, 0, tzinfo=chicago),
+        _bot_chat_timeless_prompt=False,
+    )
+
+    line = system_prompt._timestamp_line(agent)
+
+    assert "Conversation started: Saturday, March 07, 2026" in line
+    assert "CST" in line and "UTC-06:00" in line
+    assert "CDT" not in line and "UTC-05:00" not in line
+
+    # A timeless bot chat has no start date to label, so it keeps today's zone.
+    agent._bot_chat_timeless_prompt = True
+    timeless = system_prompt._timestamp_line(agent)
+    assert timeless.startswith("Timezone: ") and "CDT" in timeless
+
+
 class TestConversationStartedTwoLine:
     """Maintainer design on top of #96224's anchor: long-lived sessions get a
     second 'as of the last context rebuild' line so a model in a forever-chat
