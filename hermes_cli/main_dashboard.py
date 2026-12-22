@@ -345,11 +345,12 @@ def _launchd_plist_dirs() -> list[tuple[str, Path]]:
 def _loaded_launchd_backend_jobs(
     plist_dirs: list[tuple[str, Path]] | None = None,
 ) -> list[tuple[str, str, list[str], int | None]]:
-    """``(domain, label, program_arguments, live_pid)`` for every LOADED launchd job whose
-    ``ProgramArguments`` is a ``hermes dashboard`` / ``hermes serve`` backend. macOS only (empty
-    elsewhere). Reads the plists (unreadable/malformed ones are skipped) and asks ``launchctl print``
-    per candidate label — a job that is not loaded in any domain is not returned, so an operator's
-    stale plist never claims a process."""
+    """``(domain, label, program_arguments, live_pid)`` for every LOADED launchd job that runs a
+    ``hermes dashboard`` / ``hermes serve`` backend. macOS only (empty elsewhere). Reads the plists
+    (unreadable/malformed ones are skipped) and asks ``launchctl print`` per label — a job that is not
+    loaded in any domain is not returned, so an operator's stale plist never claims a process. A
+    wrapper script hides the backend command from ``ProgramArguments``, so a plist that does not
+    parse as a backend is kept only when launchd's live process for it does."""
     if sys.platform != "darwin":
         return []
     import plistlib
@@ -380,17 +381,24 @@ def _loaded_launchd_backend_jobs(
             if not label or not isinstance(args, list) or not args:
                 continue
             argv = [str(a) for a in args]
-            if _parse_dashboard_runtime(argv) is None:
-                continue
+            declared = _parse_dashboard_runtime(argv)
             domains = ("system",) if kind == "daemon" else (f"gui/{uid}", f"user/{uid}")
             for domain in domains:
                 try:
                     loaded, live_pid = _launchd_print_service_pid(domain, label)
                 except _SYSTEMCTL_ERRORS:
                     loaded, live_pid = False, None
-                if loaded:
-                    jobs.append((domain, label, argv, live_pid))
+                if not loaded:
+                    continue
+                # A wrapper script hides the backend command from the plist, so judge those by
+                # the live process launchd reports instead.
+                if declared is None and (
+                    live_pid is None
+                    or _parse_dashboard_runtime(_dashboard_cmdline_for_pid(live_pid) or []) is None
+                ):
                     break
+                jobs.append((domain, label, argv, live_pid))
+                break
     return jobs
 
 

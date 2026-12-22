@@ -66,3 +66,45 @@ def test_malformed_sibling_does_not_hide_the_good_job(tmp_path):
     ]
     # Only the well-formed label was probed against launchd.
     assert [c.args[1] for c in probe.call_args_list] == ["ai.hermes.dashboard.test"]
+
+
+# A wrapper script exec's the backend, so the plist argv names only the wrapper while
+# launchd's live process is the real ``hermes serve``.
+WRAPPER_PLIST = (
+    '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0">\n<dict>\n'
+    "  <key>Label</key>\n  <string>ai.hermes.dashboard.wrapper</string>\n"
+    "  <key>ProgramArguments</key>\n  <array>\n"
+    "    <string>/Users/operator/bin/start-hermes-serve.sh</string>\n"
+    "  </array>\n</dict>\n</plist>\n"
+)
+
+BACKEND_CMDLINE = ["/usr/bin/python3", "-m", "hermes_cli.main", "serve", "--port", "9119"]
+
+
+def test_wrapper_script_job_is_kept_when_its_live_process_is_a_backend(tmp_path):
+    (tmp_path / "ai.hermes.dashboard.wrapper.plist").write_text(WRAPPER_PLIST, encoding="utf-8")
+    with mock.patch(
+        "hermes_cli.gateway._launchd_print_service_pid", return_value=(True, 4321)
+    ), mock.patch.object(
+        main_dashboard, "_dashboard_cmdline_for_pid", return_value=BACKEND_CMDLINE
+    ) as cmdline:
+        jobs = main_dashboard._loaded_launchd_backend_jobs([("agent", tmp_path)])
+    assert jobs == [
+        (
+            f"gui/{os.getuid()}",  # windows-footgun: ok — platforms("macos") file
+            "ai.hermes.dashboard.wrapper",
+            ["/Users/operator/bin/start-hermes-serve.sh"],
+            4321,
+        )
+    ]
+    cmdline.assert_called_once_with(4321)
+
+
+def test_wrapper_script_job_is_skipped_when_its_live_process_is_not_a_backend(tmp_path):
+    (tmp_path / "ai.hermes.dashboard.wrapper.plist").write_text(WRAPPER_PLIST, encoding="utf-8")
+    with mock.patch(
+        "hermes_cli.gateway._launchd_print_service_pid", return_value=(True, 4321)
+    ), mock.patch.object(
+        main_dashboard, "_dashboard_cmdline_for_pid", return_value=["/usr/bin/other", "--daemon"]
+    ):
+        assert main_dashboard._loaded_launchd_backend_jobs([("agent", tmp_path)]) == []
