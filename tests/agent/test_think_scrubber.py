@@ -218,3 +218,18 @@ class TestNamespacedReasoningTags:
 
         out = strip_think_blocks(None, "a <mm:think>hidden</mm:think> b. Report.</mm:think>Fixed.\n<mm:think>open")
         assert out == "a  b. Report.Fixed."
+
+
+class TestMemoryScaffoldingTag:
+    """Regression for #174222: echoed ``<relevant-memories>`` scaffolding is never delivered."""
+
+    def test_split_tag_scrubbed_in_stream(self) -> None:
+        s = StreamingThinkScrubber()
+        deltas = ["<relevant-me", "mories>Earlier: idempotency.", "</relevant-memories>", "Answer."]
+        assert _drive(s, deltas) == "Answer."
+
+    def test_final_response_strip_hides_closed_pair(self) -> None:
+        from agent.agent_runtime_helpers import strip_think_blocks
+
+        out = strip_think_blocks(None, "<relevant-memories>hidden</relevant-memories>Visible.")
+        assert out == "Visible."

@@ -21,9 +21,11 @@ __all__ = ["THINK_CLOSE_TAGS", "THINK_OPEN_TAGS", "THINK_TAG_NAMES", "StreamingT
 # literal tags are lowercase. The CJK names cover models (MiniMax-M3) that emit Chinese reasoning
 # tags: 思考 (think), 反思 (reflect), 推理 (reason), 推敲 (deliberate). MiniMax-M3 also emits the
 # namespaced ``<mm:think>``; streaming surfaces match literal tags, so a namespaced name is listed whole.
+# ``relevant-memories`` is retrieved-memory scaffolding a model can echo into its reply; it is not
+# answer text, so it is hidden like reasoning.
 THINK_TAG_NAMES: tuple[str, ...] = (
     "think", "thinking", "reasoning", "thought", "REASONING_SCRATCHPAD",
-    "思考", "反思", "推理", "推敲", "mm:think",
+    "思考", "反思", "推理", "推敲", "mm:think", "relevant-memories",
 )
 THINK_OPEN_TAGS: tuple[str, ...] = tuple(f"<{name.lower()}>" for name in THINK_TAG_NAMES)
 THINK_CLOSE_TAGS: tuple[str, ...] = tuple(f"</{name.lower()}>" for name in THINK_TAG_NAMES)
